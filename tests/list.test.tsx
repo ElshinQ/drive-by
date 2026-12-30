@@ -174,6 +174,21 @@ test('the same after a resume inside a running app', async ($, on) => {
   expect(await list()).toContain('D-1: Add CSV export')
 })
 
+test('an ask still queued at a /clear is open when the person comes back to that session', async ($, on) => {
+  const w = world(on)
+  const { start, say, begin, shown } = hands($)
+  await start()
+  await say('Fix the header')
+  await begin('t1')
+  await say('Add CSV export', { turnId: 't1' })
+  await ($ as any).session.end({ reason: 'clear', sessionId: 's1' })
+  w.session = 's2'
+  await say('Something else')
+  w.session = 's1'
+  await say('Fix the footer')
+  expect(await shown()).toContain('D-2: Add CSV export')
+})
+
 test('capture and the reminder go on after /clear', async ($, on) => {
   const w = world(on, { isStateBySession: true })
   const { start, say, end } = hands($)

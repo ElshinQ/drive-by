@@ -162,7 +162,7 @@ export const register: Register = (on, options) => {
   let isLive = false
   // True once a note was seen to reach the agent. Until then nothing is judged by a missing note.
   let isNoteSeen = false
-  // The main loop's turns of this process.
+  // The main loop's turns of this process, since the last /clear or resume.
   const turns = new Set<string>()
   const isQueued = (one: Item) => isNoteSeen && one.over !== undefined && turns.has(one.over)
 
@@ -184,8 +184,9 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // After a /clear the next prompt runs under a new session id, with nothing open.
+  // After a /clear the next prompt runs under a new session id, with nothing open and nothing queued.
   on('session.end', ($, e, next) => {
+    turns.clear()
     if (e.reason === 'clear') $.ui.status(undefined)
     return next(e)
   })
