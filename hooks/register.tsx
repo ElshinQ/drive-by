@@ -3,10 +3,13 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { callRow, pane } from './draw'
 import {
-  add, deliver, due, finish, forgetReminders, load, locate, refresh, remove, reopen, settle, showStatus, view,
+  add, due, finish, forgetReminders, load, locate, received, refresh, remove, reopen, settle, showStatus, takeBack,
+  view,
 } from './tasks'
+import type { Reach } from './tasks'
 import {
-  briefText, clip, endsOnQuestion, fullText, isAck, isQuestion, openText, reminderText, restText, shortText, sorted, typed,
+  briefText, clip, endsOnQuestion, fullText, isAck, isQuestion, openText, questionText, readIds, reminderText, restText,
+  shortText, sorted, typed,
 } from './text'
 
 const PANE = 'drive-by'
@@ -105,12 +108,18 @@ async function openOnes($: EngineInterface) {
   return sorted(list, here).open
 }
 
-async function end($: EngineInterface, ids: readonly string[], status: 'done' | 'dropped', note: string) {
-  const { closed, before, missing } = await finish($, ids, status, clip(note, 400))
+async function end(
+  $: EngineInterface,
+  ids: readonly string[],
+  status: 'done' | 'dropped',
+  note: string,
+  reach: Reach,
+) {
+  const { closed, before, missing } = await finish($, ids, status, clip(note, 400), reach)
   const said = [
     closed.length > 0 && `${closed.join(', ')} ${status === 'done' ? 'closed' : 'dropped'}.`,
     before.length > 0 && `${before.join(', ')} ${before.length > 1 ? 'were' : 'was'} already closed.`,
-    missing.length > 0 && `No task ${missing.join(', ')}.`,
+    missing.length > 0 && `No task ${missing.join(', ')}${reach === 'project' ? ' in this project' : ''}.`,
     restText(await openOnes($)),
   ]
   return { result: said.filter(Boolean).join(' '), isFound: closed.length + before.length > 0 }
@@ -127,7 +136,7 @@ async function runCommand($: EngineInterface, args: string) {
     const ids = idsOf(rest)
     if (ids.length === 0) return `Name the task: /drive-by ${verb} D-3`
     const isDone = verb !== 'drop'
-    return (await end($, ids, isDone ? 'done' : 'dropped', isDone ? 'Closed by you' : 'Dropped by you')).result
+    return (await end($, ids, isDone ? 'done' : 'dropped', isDone ? 'Closed by you' : 'Dropped by you', 'any')).result
   }
   await load($)
   const { list, here } = await view($)
@@ -148,6 +157,8 @@ export const register: Register = (on, options) => {
   // script run (claude -p, an SDK host): there the mod adds nothing, reads nothing, saves nothing.
   // A variable and not $.state: a /clear empties that and raises no session.start.
   let isLive = false
+  // True once a note was seen to reach the agent. Until then nothing is judged by a missing note.
+  let isNoteSeen = false
 
   on('session.start', async ($, e, next) => {
     isLive = e.isInteractive || (await isAttended($))
@@ -194,20 +205,27 @@ export const register: Register = (on, options) => {
     const text = typed(e.text)
     if (text === '' || (skipShortReplies && isAck(text))) return next(e)
 
+    if (isNoteSeen) await takeBack($, e.turnId ? text : undefined)
     const kind = isQuestion(text) ? ('question' as const) : undefined
     const [item] = await add($, [text], 'auto', { kind, over: e.turnId })
     if (!item) return next(e)
-    const note = (await read($, briefed)) ? shortText(item.id) : briefText(item.id)
-    const entered = await next(kind ? e : { ...e, context: [...(e.context ?? []), note] })
+    const note = kind ? questionText(item.id) : (await read($, briefed)) ? shortText(item.id) : briefText(item.id)
+    const entered = await next({ ...e, context: [...(e.context ?? []), note] })
     if (entered.drop !== undefined) await remove($, item.id)
     else if (!kind) await update($, briefed, () => true)
     return entered
   }).catch(($, e, next) => next(e))
 
-  on('session.append', { door: 'delivery' }, async ($, e, next) => {
-    if (e.agentId === undefined && isLive) await deliver($, wordsOf(e.message.content))
+  // The engine appends a message's note when the agent reads the message: at once from an idle
+  // session, between two steps of a turn that runs, or at the start of the next turn.
+  on('session.append', { door: 'hook-context' }, async ($, e, next) => {
+    const ids = e.agentId === undefined && isLive ? readIds(wordsOf(e.message.content)) : []
+    if (ids.length > 0) {
+      isNoteSeen = true
+      await received($, ids)
+    }
     return next(e)
-  })
+  }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: /^mcp__drive-by__list$/ }, async $ => {
     await load($)
@@ -221,7 +239,7 @@ export const register: Register = (on, options) => {
     const made = await add($, texts, 'agent')
     const from = idsOf(input.from)
     const ids = made.map(one => one.id).join(', ')
-    if (from.length > 0) await finish($, from, 'dropped', `Split into ${ids}`)
+    if (from.length > 0) await finish($, from, 'dropped', `Split into ${ids}`, 'project')
     const place = from.length > 0 ? ` in place of ${from.join(', ')}` : ''
     return { result: `Logged ${ids}${place}. ${restText(await openOnes($))}` }
   }).catch(() => ({ result: 'drive-by: the tool failed.', isError: true as const }))
@@ -230,7 +248,7 @@ export const register: Register = (on, options) => {
     const input = e as Record<string, unknown>
     const proof = str(input.proof)
     if (!proof) return { result: 'proof is required to close a task.', isError: true }
-    const { result, isFound } = await end($, idsOf(input.id), 'done', proof)
+    const { result, isFound } = await end($, idsOf(input.id), 'done', proof, 'project')
     return isFound ? { result } : { result: result || 'id is required.', isError: true }
   }).catch(() => ({ result: 'drive-by: the tool failed.', isError: true as const }))
 
@@ -238,7 +256,7 @@ export const register: Register = (on, options) => {
     const input = e as Record<string, unknown>
     const reason = str(input.reason)
     if (!reason) return { result: 'reason is required to drop a task.', isError: true }
-    const { result, isFound } = await end($, idsOf(input.id), 'dropped', reason)
+    const { result, isFound } = await end($, idsOf(input.id), 'dropped', reason, 'project')
     return isFound ? { result } : { result: result || 'id is required.', isError: true }
   }).catch(() => ({ result: 'drive-by: the tool failed.', isError: true as const }))
 
@@ -264,7 +282,7 @@ export const register: Register = (on, options) => {
     if (!remindAtTurnEnd || e.stop_hook_active || below.block || below.preventContinuation) return below
     if (!isLive || (await read($, asked)) || endsOnQuestion(e.last_assistant_message)) return below
     if ((e.background_tasks ?? []).some(one => RETURNS.has(one.type))) return below
-    const list = await due($)
+    const list = await due($, isNoteSeen)
     if (list.length === 0) return below
     return { ...below, additionalContext: [...(below.additionalContext ?? []), reminderText(list)] }
   })
@@ -272,7 +290,8 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined && isLive) {
-      await settle($, e.turnId, e.reason === 'answer' && e.answer.trim() !== '')
+      const isAnswer = e.reason === 'answer' && e.answer.trim() !== ''
+      await settle($, e.turnId, !isAnswer ? 'cut' : endsOnQuestion(e.answer) ? 'asked' : 'answered')
       await showStatus($)
     }
     return done
@@ -287,9 +306,9 @@ export const register: Register = (on, options) => {
       isGlance: e.props.placement === 'widget',
       isClosedShown: await read($, showClosed),
       isElsewhereShown: await read($, showElsewhere),
-      onDone: id => finish($, [id], 'done', 'Closed by you'),
-      onDrop: id => finish($, [id], 'dropped', 'Dropped by you'),
-      onReopen: id => reopen($, id),
+      onDone: one => finish($, [one.id], 'done', 'Closed by you', one),
+      onDrop: one => finish($, [one.id], 'dropped', 'Dropped by you', one),
+      onReopen: one => reopen($, one),
       onToggleClosed: () => update($, showClosed, v => !v),
       onToggleElsewhere: () => update($, showElsewhere, v => !v),
     }),

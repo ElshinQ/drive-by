@@ -13,12 +13,17 @@ const WRAPPED =
   /<(system-reminder|task-notification|ci-monitor-event|side-sessions-event|artifact-view-context|command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat)|bash-(?:input|stdout|stderr))\b[^>]*>[\s\S]*?<\/\1>/g
 const PASTED = /<pasted_content\b[^>]*>([\s\S]*?)<\/pasted_content>/g
 
-// The message as the person typed it: wrappers cut, a paste named and not copied,
-// unless the paste is the whole message.
+// Fewer words than this beside a paste, and the ask may be in the paste: then its start is kept.
+const FEW = 40
+
+// The message as the person typed it: wrappers cut, and a paste named, quoted from its start
+// beside a few words, or kept where it is the whole message.
 export function typed(raw: string) {
   const text = raw.replace(WRAPPED, '').trim()
   const own = text.replace(PASTED, '').trim()
-  const kept = own === '' ? text.replace(PASTED, '$1') : text.replace(PASTED, '[pasted text]')
+  const kept = text.replace(PASTED, (_, paste: string) =>
+    own === '' ? paste : own.length < FEW ? `[pasted: ${line(paste, 200)}]` : '[pasted text]',
+  )
   return clip(kept.trim(), MAX_TEXT)
 }
 
@@ -32,18 +37,19 @@ export const isAck = (text: string) => {
   return reply.length <= 60 && (ACK.test(reply) || PICK.test(reply))
 }
 
-const ASKS = /^(?:(?:and|but|so|also|ok|hey|hi)[\s,]+)*(what|which|who|whose|when|where|why|how|is|are|am|was|were|do|does|did|has|have|had|should)(['’]?(s|re|m|d))?\b/i
-// A request put as a question stays an ask.
-const REQUESTS = /\b(what|how) about\b|\bwhy (don['’]?t|not)\b|\b(can|could|would|will) you\b|\bis (it|that) possible\b|\bis there (a|any) (way|chance)\b/i
+const LEADS = /^(?:(?:and|but|so|also|ok|hey|hi)\b[\s,]*)+/i
+const OPENS =
+  /^(?:(?:what|which|who|whose|when|where|why|how)(?:['’]?(?:s|re|m|d))?\b|(?:is|are|am|was|were|does|did)\b|(?:has|have|had)\b(?!\s+to\b)|do\s+(?:i|we|you|they|these|those|any)\b)/i
+// A second clause, or a word of a complaint, an offer or a request.
+const WANTS =
+  /[,;:]|n['’]t\b|\b(?:can|could|would|will|shall|should|might|may|not|never|still|again|yet|already|please|mind|want|need|if|about|too|asked|favou?r|possible|way|chance|hard|fix|add|change|make|move|remove)\b/i
 
-// True when every sentence of a short message only asks for an answer.
+// True when every sentence of a short message plainly asks for an answer and no more. Kept strict:
+// an ask taken for a question could be lost, a question taken for an ask costs one tool call.
 export function isQuestion(text: string) {
-  if (text.length > 300) return false
-  const sentences = text.split(/(?<=[.?!])\s+|\n+/).map(one => one.trim()).filter(Boolean)
-  return (
-    sentences.length > 0 &&
-    sentences.every(one => one.endsWith('?') && ASKS.test(one) && !REQUESTS.test(one))
-  )
+  if (text.length > 200) return false
+  const sentences = text.split(/(?<=[.?!])\s+|\n+/).map(one => one.trim().replace(LEADS, '')).filter(Boolean)
+  return sentences.length > 0 && sentences.every(one => one.endsWith('?') && OPENS.test(one) && !WANTS.test(one))
 }
 
 // The turn's last words ask the person something.
@@ -96,7 +102,14 @@ export const briefText = (id: string) =>
   `If a part must wait, split it with ${TOOL}add (from: "${id}"). If it needs no work, call ${TOOL}drop with a reason. ` +
   'This is bookkeeping: do not mention it in your reply.'
 
+export const questionText = (id: string) =>
+  `[drive-by] Logged as ${id}, a plain question. Just answer it: it closes by itself, with no tool call. ` +
+  `Only if it asks for work, log that work with ${TOOL}add (from: "${id}"). Do not mention this in your reply.`
+
 export const shortText = (id: string) => `[drive-by] Logged as ${id}. Close or drop it the same way.`
+
+// The ids whose notes stand in these words: the agent has read those messages.
+export const readIds = (words: string) => [...words.matchAll(/\[drive-by\] Logged as (D-\d+)\b/g)].map(one => one[1]!)
 
 export const reminderText = (due: readonly Item[]) =>
   `[drive-by] Still open: ${due.map(one => `${one.id} "${line(one.text, 80)}"`).join(', ')} - ` +

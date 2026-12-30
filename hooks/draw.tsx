@@ -14,9 +14,9 @@ type View = {
   isGlance: boolean
   isClosedShown: boolean
   isElsewhereShown: boolean
-  onDone: (id: string) => unknown
-  onDrop: (id: string) => unknown
-  onReopen: (id: string) => unknown
+  onDone: (one: Item) => unknown
+  onDrop: (one: Item) => unknown
+  onReopen: (one: Item) => unknown
   onToggleClosed: () => unknown
   onToggleElsewhere: () => unknown
 }
@@ -62,13 +62,13 @@ export function pane(els: Elements[RenderSurface], view: View) {
             key={`done-${one.id}`}
             label="Done"
             {...(isTerminal ? { plain: true as const, dimColor: true } : { variant: 'primary' as const })}
-            onPress={() => view.onDone(one.id)}
+            onPress={() => view.onDone(one)}
           />
           <Button
             key={`drop-${one.id}`}
             label="Drop"
             {...(isTerminal ? { plain: true as const, dimColor: true } : { variant: 'secondary' as const })}
-            onPress={() => view.onDrop(one.id)}
+            onPress={() => view.onDrop(one)}
           />
         </Box>
       </Box>
@@ -117,7 +117,7 @@ export function pane(els: Elements[RenderSurface], view: View) {
                   {'  '}<Text strikethrough={one.status === 'dropped'}>{line(one.text, view.columns)}</Text>
                 </Text>
                 <Box flexShrink={0}>
-                  <Button key={`reopen-${one.id}`} label="Reopen" plain dimColor onPress={() => view.onReopen(one.id)} />
+                  <Button key={`reopen-${one.id}`} label="Reopen" plain dimColor onPress={() => view.onReopen(one)} />
                 </Box>
               </Box>
               {one.note && (

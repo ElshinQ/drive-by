@@ -18,8 +18,8 @@ The agent's own task list does not fix this. That list is the agent's plan. Driv
 
 | Part | What happens |
 |---|---|
-| Capture | Each message you type becomes a task (`D-1`, `D-2`, ...), also one you type while the agent works. Slash commands, app notices and short replies ("ok", "thanks", "B") are skipped. A pasted block is stored as `[pasted text]`, unless the paste is the whole message. |
-| Plain questions | "Where are the logs?" costs nothing. It closes itself when the turn answers it. If you interrupt the answer, it stays as an open ask. |
+| Capture | Each message you type becomes a task (`D-1`, `D-2`, ...), also one you type while the agent works. Slash commands, app notices and short replies ("ok", "thanks", "B") are skipped. A pasted block is stored as `[pasted text]`; beside only a few words its first 200 characters are kept, and a message that is all paste is kept as it is. A queued message that you pull back is dropped when you send the next one. |
+| Plain questions | "Where are the logs?" closes itself when the turn that read it ends with an answer. It stays open if the agent asks you something back or you interrupt it. A request worded as a question ("Can you fix it?", "Why is it still red?") is an ask like any other. |
 | Closing | The agent closes a task with proof (a file and line, a commit, a test run) or drops it with a reason. In the terminal that is one row: `■ D-3 done · tests pass, src/app.ts:41`. |
 | Reminder | If a turn ends with an open ask, the agent is told once, inside the same turn. The same ask is not raised again unless the conversation is compacted. There is no reminder while the agent waits for your answer or for a sub-agent. |
 | Status line | `2 open asks`. Nothing when all is clear. |
@@ -78,7 +78,9 @@ Every later ask carries the short one:
 
 > [drive-by] Logged as D-*n*. Close or drop it the same way.
 
-A plain question carries no note.
+A plain question carries this one:
+
+> [drive-by] Logged as D-*n*, a plain question. Just answer it: it closes by itself, with no tool call. Only if it asks for work, log that work with mcp__drive-by__add (from: "D-*n*"). Do not mention this in your reply.
 
 **The reminder.** It lists each ask that is still open, cut to 80 characters, and continues the same turn. Claude Code shows it as "Stop hook says":
 
@@ -86,13 +88,13 @@ A plain question carries no note.
 
 Turn it off with `remindAtTurnEnd: false`.
 
-**The tools.** It answers its own four: `mcp__drive-by__list`, `mcp__drive-by__add`, `mcp__drive-by__close` and `mcp__drive-by__drop`. It also watches one tool of the desktop app, `mcp__ccd_turn__wrap_up`, only to see whether the turn ends on a question to you. It never blocks or changes another tool.
+**The tools.** It answers its own four: `mcp__drive-by__list`, `mcp__drive-by__add`, `mcp__drive-by__close` and `mcp__drive-by__drop`. The agent can close only tasks of the project it works in. It also watches one tool of the desktop app, `mcp__ccd_turn__wrap_up`, only to see whether the turn ends on a question to you. It never blocks or changes another tool.
 
 **The cost.** The notes above, one extra tool call for most asks, and one short continuation of a turn that leaves an ask open.
 
 ## Where the list is kept
 
-- One list on your machine, in Claude Code's plugin store. It holds your words (each task cut to 600 characters), the project folder and the session id. All your sessions share it, so the numbers never repeat, and two sessions can write at the same time.
+- One list on your machine, in Claude Code's plugin store. It holds your words (each task cut to 600 characters), the project folder and the session id. All your sessions share it and number their tasks in one row, and two sessions can write at the same time.
 - Each session shows its own asks. Asks left open earlier in the same project are listed below them. The agent is reminded only about this session's asks.
 - Open tasks are kept until you close them. Closed tasks are kept up to the newest 500.
 - The plugin makes no network calls. The agent reads your tasks through the notes, the reminder and its tools, as part of the conversation.
@@ -103,7 +105,7 @@ Turn it off with `remindAtTurnEnd: false`.
 
 - It is built on Claude Code's function-hooks plugin API, which is in early access. A Claude Code release can change that API. Open an issue if it breaks.
 - One message is one task. The agent splits it only when its parts finish at different times.
-- Questions and short replies are recognised in English. In other languages they are logged as asks, and the agent drops them.
+- Plain questions and short replies are recognised in English. In other languages they are logged as asks, and the agent drops them.
 
 ## Develop
 

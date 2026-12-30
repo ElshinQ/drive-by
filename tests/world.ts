@@ -107,15 +107,51 @@ export function hands($: any) {
     const ran = await $.tool.call({ tool: `mcp__drive-by__${name}`, ...input })
     return { text: String(ran.result), isError: ran.isError === true }
   }
+  let started = ''
+  const begin = async (turnId: string) => {
+    started = turnId
+    await $.turn.start({ text: '', turnId })
+  }
+  // The engine appends a message's hidden note when the agent reads the message, as measured:
+  // at once from an idle session, later for one typed over a turn.
+  const read = (id: string) =>
+    $.session.append({
+      door: 'hook-context',
+      origin: { kind: 'hook', event: 'prompt.submit' },
+      uuid: `u-${id}`,
+      message: {
+        type: 'attachment',
+        name: 'hook_additional_context',
+        role: 'user',
+        isMeta: true,
+        content: [
+          {
+            type: 'text',
+            text: `<system-reminder>\nprompt.submit hook additional context: [drive-by] Logged as ${id}. More words.\n</system-reminder>`,
+          },
+        ],
+      },
+    })
+  const submit = (text: string, more: Record<string, unknown> = {}) =>
+    $.prompt.submit({ text, origin: PERSON, wait: false, ...more })
   return {
     tool,
+    begin,
+    read,
+    /** A message on an engine that shows no note rows. */
+    submit,
     list: async () => (await tool('list')).text,
     start: (how: Record<string, unknown> = {}) =>
       $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true, ...how }),
-    say: (text: string, more: Record<string, unknown> = {}) =>
-      $.prompt.submit({ text, origin: PERSON, wait: false, ...more }),
-    // The turn's natural end: Stop first, then turn.complete, as the engine raises them.
+    say: async (text: string, more: Record<string, unknown> = {}) => {
+      const entered = await submit(text, more)
+      const id = /Logged as (D-\d+)/.exec((entered.context ?? []).join(''))?.[1]
+      if (id && more.turnId === undefined) await read(id)
+      return entered
+    },
+    // A turn and its natural end: turn.start, Stop, turn.complete, as the engine raises them.
     end: async (turnId = 't1', more: { answer?: string; stop?: Record<string, unknown> } = {}) => {
+      if (started !== turnId) await begin(turnId)
       const answer = more.answer ?? 'Done.'
       const stop = await $.classic.Stop({
         stop_hook_active: false,
@@ -126,8 +162,10 @@ export function hands($: any) {
       await $.turn.complete({ reason: 'answer', answer, durationMs: 1, isAborted: false, turnId })
       return (stop.additionalContext ?? []).join('\n') as string
     },
-    interrupt: (turnId = 't1') =>
-      $.turn.complete({ reason: 'aborted', answer: '', durationMs: 1, isAborted: true, turnId }),
+    interrupt: async (turnId = 't1') => {
+      if (started !== turnId) await begin(turnId)
+      await $.turn.complete({ reason: 'aborted', answer: '', durationMs: 1, isAborted: true, turnId })
+    },
     run: async (args = '') =>
       String(
         (

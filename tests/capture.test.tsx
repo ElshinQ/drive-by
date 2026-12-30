@@ -111,6 +111,9 @@ test('a plain question is told from a request put as one', async () => {
     'Why did the build fail? And where are the logs?',
     'Is the server up?',
     'Did you push it?',
+    'And which branch are we on?',
+    'Do we have a staging server?',
+    'Has the deploy finished?',
   ]) {
     expect([text, isQuestion(text)]).toEqual([text, true])
   }
@@ -123,15 +126,39 @@ test('a plain question is told from a request put as one', async () => {
     'Fix the header. Why did it break?',
     'Rename the button',
     'What is this? Remove it.',
+    'Do the migration next?',
+    'Do a full inspection?',
+    'Do me a favour and fix the footer?',
+    'Do you mind fixing the footer?',
+    'Has to work on mobile too, ok?',
+    'So, why is it still red, fix it?',
+    'Why is it slow, please speed it up?',
+    'Should the title be bold, make it so?',
+    'Why isn’t the button blue like I asked?',
+    "Why haven't you pushed?",
+    'Why is the header still broken?',
+    'What if you move the button to the left?',
+    'When you are done, can we deploy?',
+    'Is it too much to ask to make the logo bigger?',
+    'Is there a way to export this?',
+    'Where is the export button I asked for?',
+    'How hard is it to add a filter?',
+    'هل يمكنك إصلاح الصفحة؟',
   ]) {
     expect([text, isQuestion(text)]).toEqual([text, false])
   }
 })
 
-test('what the app wraps around a message is cut, a paste is named and not copied', async () => {
+test('what the app wraps around a message is cut, a paste is named, or quoted when it holds the ask', async () => {
   expect(typed('<system-reminder>x</system-reminder>\nFix the header')).toBe('Fix the header')
   expect(typed('<ci-monitor-event>failed</ci-monitor-event>')).toBe('')
-  expect(typed('Fix this <pasted_content id="1">long log</pasted_content>')).toBe('Fix this [pasted text]')
+  expect(typed('Find out why this build fails on the server <pasted_content id="1">long log</pasted_content>')).toBe(
+    'Find out why this build fails on the server [pasted text]',
+  )
   expect(typed('<pasted_content id="1">Do the thing</pasted_content>')).toBe('Do the thing')
+  // Few words of one's own: the ask is in the paste.
+  expect(typed('<pasted_content id="1">Fix the login\nAdd export</pasted_content> thanks')).toBe(
+    '[pasted: Fix the login Add export] thanks',
+  )
   expect(typed('<my-card> does not render')).toBe('<my-card> does not render')
 })

@@ -118,33 +118,52 @@ export async function remove($: EngineInterface, id: string) {
   await change($, list => list.filter(one => !(one.id === id && isMine(one, at))))
 }
 
+// The one task a number means. The pane names the task itself. Else this session's own comes first,
+// then this project's; a task of another project is the person's alone to close.
+export type Reach = 'project' | 'any' | Item
+
+function pick(list: readonly Item[], id: string, reach: Reach, at: Here) {
+  const named = list.filter(one => one.id === id)
+  if (typeof reach === 'object') return named.find(one => one.session === reach.session)
+  return (
+    named.find(one => isMine(one, at)) ??
+    named.find(one => one.project === at.project) ??
+    (reach === 'any' ? named[0] : undefined)
+  )
+}
+
 export async function finish(
   $: EngineInterface,
   ids: readonly string[],
   status: 'done' | 'dropped',
   note: string,
+  reach: Reach,
 ) {
+  const at = await locate($)
   const closedAt = await $.clock.now()
   let closed: string[] = []
   let before: string[] = []
   await change($, list => {
-    closed = ids.filter(id => list.some(one => one.id === id && isOpen(one)))
-    before = ids.filter(id => !closed.includes(id) && list.some(one => one.id === id))
+    const named = ids.flatMap(id => pick(list, id, reach, at) ?? [])
+    closed = named.filter(isOpen).map(one => one.id)
+    before = named.filter(one => !isOpen(one)).map(one => one.id)
     return list.map(one =>
-      closed.includes(one.id) && isOpen(one) ? { ...one, status, closedAt, note, over: undefined } : one,
+      named.includes(one) && isOpen(one) ? { ...one, status, closedAt, note, over: undefined } : one,
     )
   })
   return { closed, before, missing: ids.filter(id => !closed.includes(id) && !before.includes(id)) }
 }
 
-export async function reopen($: EngineInterface, id: string) {
-  await change($, list =>
-    list.map(one =>
-      one.id === id
+export async function reopen($: EngineInterface, task: Item) {
+  const at = await locate($)
+  await change($, list => {
+    const named = pick(list, task.id, task, at)
+    return list.map(one =>
+      one === named
         ? { ...one, status: 'open', closedAt: undefined, note: undefined, kind: undefined, isReminded: undefined }
         : one,
-    ),
-  )
+    )
+  })
 }
 
 // Changes this session's open tasks, and writes only when one of them changes.
@@ -156,17 +175,38 @@ async function touch($: EngineInterface, edit: (one: Item) => Item) {
   await change($, all => all.map(one => (isTouched(one) ? edit(one) : one)))
 }
 
-// The agent has read a message typed while it worked: it counts for the turn that runs.
-export async function deliver($: EngineInterface, words: string) {
-  await touch($, one =>
-    one.over && words.includes(one.text.replace(/…$/, '')) ? { ...one, over: undefined } : one,
+const TAKEN_BACK = 'Taken back before the agent read it'
+
+// The agent has read these messages: they count for the turn that runs.
+export async function received($: EngineInterface, ids: readonly string[]) {
+  const at = await locate($)
+  const isNews = (one: Item) =>
+    ids.includes(one.id) && isMine(one, at) && (isOpen(one) ? one.over !== undefined : one.note === TAKEN_BACK)
+  if (!(await read($, items)).some(isNews)) return
+  await change($, list =>
+    list.map(one =>
+      isNews(one) ? { ...one, status: 'open', over: undefined, closedAt: undefined, note: undefined } : one,
+    ),
   )
 }
 
-// The tasks the agent has not been told about yet. They are marked, so each is raised once.
-export async function due($: EngineInterface) {
+// Queued messages the person pulled back: nobody will read them. With `text`, only those whose words
+// the new message holds. Without, all that are unread: the session was idle, so nothing is queued.
+export async function takeBack($: EngineInterface, text?: string) {
+  const closedAt = await $.clock.now()
+  await touch($, one =>
+    one.over && (text === undefined || text.includes(one.text))
+      ? { ...one, status: 'dropped', closedAt, note: TAKEN_BACK, over: undefined }
+      : one,
+  )
+}
+
+// The asks the agent has not been told about yet. They are marked, so each is raised once.
+// One it has not read waits: it is queued for the next turn, or was pulled back. An engine that
+// shows no notes cannot tell, and there it counts as read.
+export async function due($: EngineInterface, isNoteSeen: boolean) {
   const { open } = sorted(await read($, items), await locate($))
-  const list = open.filter(one => !one.kind && !one.over && !one.isReminded)
+  const list = open.filter(one => !one.kind && !one.isReminded && !(isNoteSeen && one.over))
   const ids = new Set(list.map(one => one.id))
   await touch($, one => (ids.has(one.id) ? { ...one, isReminded: true } : one))
   return list
@@ -176,15 +216,15 @@ export async function forgetReminders($: EngineInterface) {
   await touch($, one => (one.isReminded ? { ...one, isReminded: undefined } : one))
 }
 
-// A turn has ended. Its plain questions are answered, or, when it was cut short, still asked.
-// A message queued behind it starts the next turn, so it stops waiting here.
-export async function settle($: EngineInterface, turnId: string, isAnswered: boolean) {
+// A turn has ended. The plain questions it has read close on an answer, and stay open on a question
+// back. A turn cut short leaves them as asks, unless a newer message cut it: the engine then puts
+// both to the agent in the next turn.
+export async function settle($: EngineInterface, turnId: string, end: 'answered' | 'asked' | 'cut') {
   const closedAt = await $.clock.now()
+  const isJoined = (await read($, items)).some(one => one.over === turnId)
   await touch($, one => {
-    if (one.over === turnId) return { ...one, over: undefined }
-    if (one.kind !== 'question') return one
-    return isAnswered
-      ? { ...one, status: 'done', closedAt, note: 'Answered in chat' }
-      : { ...one, kind: undefined }
+    if (one.kind !== 'question' || one.over || end === 'asked') return one
+    if (end === 'answered') return { ...one, status: 'done', closedAt, note: 'Answered in chat' }
+    return isJoined ? one : { ...one, kind: undefined }
   })
 }

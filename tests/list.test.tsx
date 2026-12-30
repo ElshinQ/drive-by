@@ -59,6 +59,34 @@ test("another project's tasks never reach this session", async ($, on) => {
   expect(await run('all')).toContain('Other work')
 })
 
+test("the agent cannot close another project's task by a wrong number; the person can", async ($, on) => {
+  const w = world(on, { stored: { 'items-v2': [task('D-1', 'Other work', { session: 's0', project: '/other' })] } })
+  const { start, tool, run } = hands($)
+  await start()
+  expect(await tool('close', { id: 'D-1', proof: 'done' })).toEqual({
+    text: 'No task D-1 in this project. Nothing else open.',
+    isError: true,
+  })
+  expect((await tool('drop', { id: 'D-1', reason: 'x' })).isError).toBe(true)
+  expect(w.saved().filter(one => one.status !== 'open')).toEqual([])
+  expect(await run('done D-1')).toContain('D-1 closed.')
+})
+
+test('one number held twice after a failed write closes only this session’s task', async ($, on) => {
+  const w = world(on, {
+    stored: {
+      'items-v2': [
+        task('D-1', 'Theirs', { session: 's2', project: '/app' }),
+        task('D-1', 'Mine', { session: 's1', project: '/app' }),
+      ],
+    },
+  })
+  const { start, tool } = hands($)
+  await start()
+  await tool('close', { id: 'D-1', proof: 'done' })
+  expect(w.saved().map(one => [one.text, one.status])).toEqual([['Theirs', 'open'], ['Mine', 'done']])
+})
+
 test('two sessions write the same list and neither loses a task', async ($, on) => {
   const w = world(on)
   const { start, say } = hands($)
@@ -141,11 +169,11 @@ test('capture and the reminder go on after /clear', async ($, on) => {
 test('a turn after /clear or a resume reads the list again', async ($, on) => {
   const stored = { 'items-v2': [task('D-7', 'Asked last week', { session: 's9', project: '/app' })] }
   const w = world(on, { isStateBySession: true, stored })
-  const { start } = hands($)
+  const { start, begin } = hands($)
   await start()
   expect(w.status).toBeUndefined()
   w.session = 's9'
-  await ($ as any).turn.start({ turnId: 't1', text: 'ok' })
+  await begin('t1')
   expect(w.status).toBe('1 open ask')
 })
 
