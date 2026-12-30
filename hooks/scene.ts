@@ -116,9 +116,9 @@ function checker(ox: number, phase: number) {
 }
 
 // The terminal has no Svg: one cell per item.
-export function textPips(list: readonly Item[]) {
+export function textPips(list: readonly Item[], width: number) {
   return list
-    .slice(-30)
+    .slice(-width)
     .map(one => (one.status === 'done' ? '■' : one.status === 'dropped' ? '▪' : '□'))
     .join('')
 }
