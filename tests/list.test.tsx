@@ -145,6 +145,35 @@ test('/clear starts a clean slate; what was open stays in the project', async ($
   expect(await run('list')).toContain('Before the clear')
 })
 
+test('what was still queued when the app quit is an open ask, not one taken back', async ($, on) => {
+  const mine = { session: 's1', project: '/app', over: 't-old' }
+  const stored = {
+    'items-v2': [task('D-1', 'Add CSV export', mine), task('D-2', 'Where are the logs?', { ...mine, kind: 'question' })],
+  }
+  world(on, { stored })
+  const { start, say, end, list } = hands($)
+  await start()
+  await say('Hello, fix the header')
+  const note = await end('t1')
+  expect(note).toContain('D-1')
+  expect(note).toContain('D-2')
+  await say('Fix the footer')
+  expect(await list()).toContain('4 open')
+})
+
+test('the same after a resume inside a running app', async ($, on) => {
+  const old = task('D-1', 'Add CSV export', { session: 's9', project: '/app', over: 't-old' })
+  const w = world(on, { isStateBySession: true, stored: { 'items-v2': [old] } })
+  const { start, say, begin, list } = hands($)
+  await start()
+  await say('Fix the header')
+  w.session = 's9'
+  await say('Fix the footer')
+  await begin('t2')
+  await say('Update the docs')
+  expect(await list()).toContain('D-1: Add CSV export')
+})
+
 test('capture and the reminder go on after /clear', async ($, on) => {
   const w = world(on, { isStateBySession: true })
   const { start, say, end } = hands($)

@@ -143,6 +143,12 @@ test('a plain question is told from a request put as one', async () => {
     'Is there a way to export this?',
     'Where is the export button I asked for?',
     'How hard is it to add a filter?',
+    'Why is there no logout button?',
+    'Why does export crash - look into it?',
+    'Are you going to do the header?',
+    'Did you forget the tests?',
+    'How do I get you to update the docs?',
+    'What is wrong with the header?',
     'هل يمكنك إصلاح الصفحة؟',
   ]) {
     expect([text, isQuestion(text)]).toEqual([text, false])

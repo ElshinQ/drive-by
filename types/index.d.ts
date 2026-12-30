@@ -14,7 +14,7 @@ export type Item = {
   session?: string
   /** The project it was logged in. Absent on a task from version 1. */
   project?: string
-  /** The turn it was typed over, until the agent has read it. */
+  /** The turn it was typed over, until the agent has read it. Means nothing once that process ended. */
   over?: string
   /** The agent was reminded of it. */
   isReminded?: true

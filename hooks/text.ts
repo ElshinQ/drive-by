@@ -42,7 +42,7 @@ const OPENS =
   /^(?:(?:what|which|who|whose|when|where|why|how)(?:['’]?(?:s|re|m|d))?\b|(?:is|are|am|was|were|does|did)\b|(?:has|have|had)\b(?!\s+to\b)|do\s+(?:i|we|you|they|these|those|any)\b)/i
 // A second clause, or a word of a complaint, an offer or a request.
 const WANTS =
-  /[,;:]|n['’]t\b|\b(?:can|could|would|will|shall|should|might|may|not|never|still|again|yet|already|please|mind|want|need|if|about|too|asked|favou?r|possible|way|chance|hard|fix|add|change|make|move|remove)\b/i
+  /[,;:]|\s[-–—]\s|n['’]t\b|\b(?:can|could|would|will|shall|should|might|may|no|not|never|still|again|yet|already|please|mind|want|need|if|about|too|asked|favou?r|possible|way|chance|hard|forget|forgot|going\s+to|get|look|broken|wrong|missing|fix|add|change|make|move|remove|update)\b/i
 
 // True when every sentence of a short message plainly asks for an answer and no more. Kept strict:
 // an ask taken for a question could be lost, a question taken for an ask costs one tool call.

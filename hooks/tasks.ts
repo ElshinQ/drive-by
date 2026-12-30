@@ -190,23 +190,25 @@ export async function received($: EngineInterface, ids: readonly string[]) {
   )
 }
 
-// Queued messages the person pulled back: nobody will read them. With `text`, only those whose words
-// the new message holds. Without, all that are unread: the session was idle, so nothing is queued.
-export async function takeBack($: EngineInterface, text?: string) {
+// True for a message that waits in the engine's queue now, or was pulled back from it. One left
+// over from an app that quit is not: nobody pulled it back, so it is an ask like any other.
+export type IsQueued = (one: Item) => boolean
+
+// Queued messages the person pulled back: nobody will read them. With `text`, those it was sent again
+// in. Without, all of them: the session was idle, so nothing is queued.
+export async function takeBack($: EngineInterface, isQueued: IsQueued, text?: string) {
   const closedAt = await $.clock.now()
   await touch($, one =>
-    one.over && (text === undefined || text.includes(one.text))
+    isQueued(one) && (text === undefined || `\n${text}`.includes(`\n${one.text}`))
       ? { ...one, status: 'dropped', closedAt, note: TAKEN_BACK, over: undefined }
       : one,
   )
 }
 
 // The asks the agent has not been told about yet. They are marked, so each is raised once.
-// One it has not read waits: it is queued for the next turn, or was pulled back. An engine that
-// shows no notes cannot tell, and there it counts as read.
-export async function due($: EngineInterface, isNoteSeen: boolean) {
+export async function due($: EngineInterface, isQueued: IsQueued) {
   const { open } = sorted(await read($, items), await locate($))
-  const list = open.filter(one => !one.kind && !one.isReminded && !(isNoteSeen && one.over))
+  const list = open.filter(one => !one.isReminded && !isQueued(one) && (!one.kind || one.over))
   const ids = new Set(list.map(one => one.id))
   await touch($, one => (ids.has(one.id) ? { ...one, isReminded: true } : one))
   return list
@@ -216,15 +218,13 @@ export async function forgetReminders($: EngineInterface) {
   await touch($, one => (one.isReminded ? { ...one, isReminded: undefined } : one))
 }
 
-// A turn has ended. The plain questions it has read close on an answer, and stay open on a question
-// back. A turn cut short leaves them as asks, unless a newer message cut it: the engine then puts
-// both to the agent in the next turn.
-export async function settle($: EngineInterface, turnId: string, end: 'answered' | 'asked' | 'cut') {
+// A turn has ended. The plain questions it has read close on an answer, and wait for the next turn
+// when the agent asked something back. A turn cut short leaves them as asks.
+export async function settle($: EngineInterface, end: 'answered' | 'asked' | 'cut') {
+  if (end === 'asked') return
   const closedAt = await $.clock.now()
-  const isJoined = (await read($, items)).some(one => one.over === turnId)
   await touch($, one => {
-    if (one.kind !== 'question' || one.over || end === 'asked') return one
-    if (end === 'answered') return { ...one, status: 'done', closedAt, note: 'Answered in chat' }
-    return isJoined ? one : { ...one, kind: undefined }
+    if (one.kind !== 'question' || one.over) return one
+    return end === 'cut' ? { ...one, kind: undefined } : { ...one, status: 'done', closedAt, note: 'Answered in chat' }
   })
 }

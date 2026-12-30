@@ -128,51 +128,66 @@ test('on an engine that shows no notes, a message typed mid-turn is never taken 
 
 test('a question typed mid-turn closes only in a turn that has read it', async ($, on) => {
   world(on)
-  const { start, say, begin, read, end, list } = hands($)
+  const { start, say, begin, read, end, shown } = hands($)
   await start()
   await begin('t1')
   await say('Where are the logs?', { turnId: 't1' })
   await say('Why is the build slow?', { turnId: 't1' })
   await end('t1', { answer: 'The header is fixed.' })
-  expect(await list()).toContain('2 open')
+  expect(await shown()).toContain('2 open')
 
   await read('D-1')
   await end('t2', { answer: 'In /var/log.' })
-  expect(await list()).toBe('1 open:\n- D-2: Why is the build slow?')
+  expect(await shown()).toBe('1 open:\n- D-2: Why is the build slow?')
   await read('D-2')
   await end('t3', { answer: 'It installs twice.' })
-  expect(await list()).toBe('Nothing open.')
+  expect(await shown()).toBe('Nothing open.')
 })
 
 test('a queued message the person pulls back leaves no ghost and no reminder', async ($, on) => {
   const w = world(on)
-  const { start, say, begin, read, end, list } = hands($)
+  const { start, say, begin, read, end, tool, list, shown } = hands($)
   await start()
   await say('Fix the header')
   await begin('t1')
   // Pulled back with the Up key, edited, sent again: the longer one holds the first.
   await say('Create b.txt', { turnId: 't1' })
   await say('Create b.txt with two lines', { turnId: 't1' })
-  expect(await list()).toBe('2 open:\n- D-1: Fix the header\n- D-3: Create b.txt with two lines')
+  expect(await shown()).toBe('2 open:\n- D-1: Fix the header\n- D-3: Create b.txt with two lines')
 
   // Pulled back and rewritten: still listed, but the agent never read it, so it is not raised.
   await say('Creat c', { turnId: 't1' })
   await read('D-3')
+  // The person sees it. The agent is not told of a message it was never given.
+  expect(await shown()).toContain('D-4: Creat c')
+  expect(await list()).not.toContain('D-4')
+  expect((await tool('close', { id: 'D-1', proof: 'x' })).text).toBe('D-1 closed. 1 still open: D-3.')
   expect(await end('t1')).not.toContain('D-4')
   expect(await end('t2')).toBe('')
   // The next message finds the session idle: nothing is queued any more.
   await say('Create c.txt')
-  expect(await list()).not.toContain('D-4')
+  expect(await shown()).not.toContain('D-4')
   expect(w.saved().find(one => one.id === 'D-4').note).toBe('Taken back before the agent read it')
 
   // Should the agent read it after all, it is an open ask again.
   await read('D-4')
-  expect(await list()).toContain('D-4: Creat c')
+  expect(await shown()).toContain('D-4: Creat c')
+})
+
+test('a message that only mentions a queued one does not take it back', async ($, on) => {
+  world(on)
+  const { start, say, begin, shown } = hands($)
+  await start()
+  await say('Rename the button')
+  await begin('t1')
+  await say('fix the header', { turnId: 't1' })
+  await say('after you fix the header add a logout link', { turnId: 't1' })
+  expect(await shown()).toContain('3 open')
 })
 
 test('words that look like a queued message do not count as reading it', async ($, on) => {
   world(on)
-  const { start, say, begin, end, list } = hands($)
+  const { start, say, begin, end, shown } = hands($)
   await start()
   await begin('t1')
   await say('Why?', { turnId: 't1' })
@@ -188,7 +203,7 @@ test('words that look like a queued message do not count as reading it', async (
     },
   })
   await end('t1')
-  expect(await list()).toContain('D-1: Why?')
+  expect(await shown()).toContain('D-1: Why?')
 })
 
 test('a question answered with a question stays open until the answer comes', async ($, on) => {
@@ -202,17 +217,17 @@ test('a question answered with a question stays open until the answer comes', as
   expect(await list()).toBe('Nothing open.')
 })
 
-test('two quick questions: the engine cuts the first turn and answers both in the next', async ($, on) => {
+test('a question cut short is an ask, also when another message was queued behind it', async ($, on) => {
   world(on)
   const { start, say, begin, read, interrupt, end, list } = hands($)
   await start()
-  await say('What is 2+2?')
+  await say('Where are the logs?')
   await begin('t1')
-  await say('What is 3+3?', { turnId: 't1' })
+  await say('Stop, fix the footer now', { turnId: 't1' })
   await interrupt('t1')
   await read('D-2')
-  expect(await end('t2', { answer: '4 and 6' })).toBe('')
-  expect(await list()).toBe('Nothing open.')
+  expect(await end('t2', { answer: 'Footer fixed.' })).toContain('D-1 "Where are the logs?"')
+  expect(await list()).toContain('D-1')
 })
 
 test('after a compaction the agent is told again: full note, and one more reminder', async ($, on) => {

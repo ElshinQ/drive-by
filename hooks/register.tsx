@@ -6,7 +6,8 @@ import {
   add, due, finish, forgetReminders, load, locate, received, refresh, remove, reopen, settle, showStatus, takeBack,
   view,
 } from './tasks'
-import type { Reach } from './tasks'
+import type { Item } from '../types'
+import type { IsQueued, Reach } from './tasks'
 import {
   briefText, clip, endsOnQuestion, fullText, isAck, isQuestion, openText, questionText, readIds, reminderText, restText,
   shortText, sorted, typed,
@@ -102,10 +103,11 @@ async function arrive($: EngineInterface) {
   await load($)
 }
 
-async function openOnes($: EngineInterface) {
+// This session's open tasks. The agent is not told of a message it was never given.
+async function openOnes($: EngineInterface, isHidden: IsQueued = () => false) {
   await locate($)
   const { list, here } = await view($)
-  return sorted(list, here).open
+  return sorted(list, here).open.filter(one => !isHidden(one))
 }
 
 async function end(
@@ -114,13 +116,14 @@ async function end(
   status: 'done' | 'dropped',
   note: string,
   reach: Reach,
+  isHidden?: IsQueued,
 ) {
   const { closed, before, missing } = await finish($, ids, status, clip(note, 400), reach)
   const said = [
     closed.length > 0 && `${closed.join(', ')} ${status === 'done' ? 'closed' : 'dropped'}.`,
     before.length > 0 && `${before.join(', ')} ${before.length > 1 ? 'were' : 'was'} already closed.`,
     missing.length > 0 && `No task ${missing.join(', ')}${reach === 'project' ? ' in this project' : ''}.`,
-    restText(await openOnes($)),
+    restText(await openOnes($, isHidden)),
   ]
   return { result: said.filter(Boolean).join(' '), isFound: closed.length + before.length > 0 }
 }
@@ -159,6 +162,9 @@ export const register: Register = (on, options) => {
   let isLive = false
   // True once a note was seen to reach the agent. Until then nothing is judged by a missing note.
   let isNoteSeen = false
+  // The main loop's turns of this process.
+  const turns = new Set<string>()
+  const isQueued = (one: Item) => isNoteSeen && one.over !== undefined && turns.has(one.over)
 
   on('session.start', async ($, e, next) => {
     isLive = e.isInteractive || (await isAttended($))
@@ -205,7 +211,7 @@ export const register: Register = (on, options) => {
     const text = typed(e.text)
     if (text === '' || (skipShortReplies && isAck(text))) return next(e)
 
-    if (isNoteSeen) await takeBack($, e.turnId ? text : undefined)
+    await takeBack($, isQueued, e.turnId ? text : undefined)
     const kind = isQuestion(text) ? ('question' as const) : undefined
     const [item] = await add($, [text], 'auto', { kind, over: e.turnId })
     if (!item) return next(e)
@@ -229,7 +235,7 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: /^mcp__drive-by__list$/ }, async $ => {
     await load($)
-    return { result: openText(await openOnes($)) }
+    return { result: openText(await openOnes($, isQueued)) }
   }).catch(() => ({ result: 'drive-by: the tool failed.', isError: true as const }))
 
   on('tool.call', { tool: /^mcp__drive-by__add$/ }, async ($, e) => {
@@ -241,14 +247,14 @@ export const register: Register = (on, options) => {
     const ids = made.map(one => one.id).join(', ')
     if (from.length > 0) await finish($, from, 'dropped', `Split into ${ids}`, 'project')
     const place = from.length > 0 ? ` in place of ${from.join(', ')}` : ''
-    return { result: `Logged ${ids}${place}. ${restText(await openOnes($))}` }
+    return { result: `Logged ${ids}${place}. ${restText(await openOnes($, isQueued))}` }
   }).catch(() => ({ result: 'drive-by: the tool failed.', isError: true as const }))
 
   on('tool.call', { tool: /^mcp__drive-by__close$/ }, async ($, e) => {
     const input = e as Record<string, unknown>
     const proof = str(input.proof)
     if (!proof) return { result: 'proof is required to close a task.', isError: true }
-    const { result, isFound } = await end($, idsOf(input.id), 'done', proof, 'project')
+    const { result, isFound } = await end($, idsOf(input.id), 'done', proof, 'project', isQueued)
     return isFound ? { result } : { result: result || 'id is required.', isError: true }
   }).catch(() => ({ result: 'drive-by: the tool failed.', isError: true as const }))
 
@@ -256,12 +262,13 @@ export const register: Register = (on, options) => {
     const input = e as Record<string, unknown>
     const reason = str(input.reason)
     if (!reason) return { result: 'reason is required to drop a task.', isError: true }
-    const { result, isFound } = await end($, idsOf(input.id), 'dropped', reason, 'project')
+    const { result, isFound } = await end($, idsOf(input.id), 'dropped', reason, 'project', isQueued)
     return isFound ? { result } : { result: result || 'id is required.', isError: true }
   }).catch(() => ({ result: 'drive-by: the tool failed.', isError: true as const }))
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined && isLive) {
+      turns.add(e.turnId)
       if (await read($, asked)) await update($, asked, () => false)
       await refresh($)
     }
@@ -282,7 +289,7 @@ export const register: Register = (on, options) => {
     if (!remindAtTurnEnd || e.stop_hook_active || below.block || below.preventContinuation) return below
     if (!isLive || (await read($, asked)) || endsOnQuestion(e.last_assistant_message)) return below
     if ((e.background_tasks ?? []).some(one => RETURNS.has(one.type))) return below
-    const list = await due($, isNoteSeen)
+    const list = await due($, isQueued)
     if (list.length === 0) return below
     return { ...below, additionalContext: [...(below.additionalContext ?? []), reminderText(list)] }
   })
@@ -291,7 +298,7 @@ export const register: Register = (on, options) => {
     const done = await next(e)
     if (e.agentId === undefined && isLive) {
       const isAnswer = e.reason === 'answer' && e.answer.trim() !== ''
-      await settle($, e.turnId, !isAnswer ? 'cut' : endsOnQuestion(e.answer) ? 'asked' : 'answered')
+      await settle($, !isAnswer ? 'cut' : endsOnQuestion(e.answer) ? 'asked' : 'answered')
       await showStatus($)
     }
     return done

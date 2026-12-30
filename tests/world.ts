@@ -134,6 +134,10 @@ export function hands($: any) {
     })
   const submit = (text: string, more: Record<string, unknown> = {}) =>
     $.prompt.submit({ text, origin: PERSON, wait: false, ...more })
+  const run = async (args = '') => {
+    const presentation = { isFullscreen: true, columns: 160 }
+    return String((await $.command.run({ command: 'drive-by', args, origin: PERSON, presentation })).text)
+  }
   return {
     tool,
     begin,
@@ -166,17 +170,9 @@ export function hands($: any) {
       if (started !== turnId) await begin(turnId)
       await $.turn.complete({ reason: 'aborted', answer: '', durationMs: 1, isAborted: true, turnId })
     },
-    run: async (args = '') =>
-      String(
-        (
-          await $.command.run({
-            command: 'drive-by',
-            args,
-            origin: PERSON,
-            presentation: { isFullscreen: true, columns: 160 },
-          })
-        ).text,
-      ),
+    run,
+    /** The open list as the person sees it. */
+    shown: () => run('list'),
   }
 }
 
