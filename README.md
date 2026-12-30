@@ -58,6 +58,18 @@ In the desktop app: click + next to the prompt box, then Plugins, Add marketplac
 
 Choose the user scope to have it in every session. A session that is already running picks it up with `/reload-plugins`.
 
+## Update
+
+From a shell:
+
+```bash
+claude plugin update drive-by@drive-by
+```
+
+Then type `/reload-plugins` in each open session, or start a new one. [CHANGELOG.md](CHANGELOG.md) says what changed.
+
+**From version 1.** Reload every open session. One that still runs version 1 saves to the old list, and version 2 stops reading that list once it has saved its own. Your old open asks are under `/drive-by all`.
+
 ## Options
 
 | Option | Default | Effect |
@@ -99,13 +111,14 @@ Turn it off with `remindAtTurnEnd: false`.
 - Open tasks are kept until you close them. Closed tasks are kept up to the newest 500.
 - The plugin makes no network calls. The agent reads your tasks through the notes, the reminder and its tools, as part of the conversation.
 
-**From version 1.** Your old list is read once and shown under other projects, because version 1 did not store where a task came from. The old copy is not changed.
+**A list from version 1.** It is carried over whole and shown under other projects, because version 1 did not store where a task came from. The old copy is not changed.
 
 ## Limits
 
-- It is built on Claude Code's function-hooks plugin API, which is in early access. A Claude Code release can change that API. Open an issue if it breaks.
+- It is built on Claude Code's function-hooks plugin API, which is in early access. A Claude Code release can change that API. Version 2.0.0 was tested on Claude Code 2.1.354. [Open an issue](https://github.com/ElshinQ/drive-by/issues) if it breaks.
 - One message is one task. The agent splits it only when its parts finish at different times.
 - Plain questions and short replies are recognised in English. In other languages they are logged as asks, and the agent drops them.
+- If a new message has a line that starts with the exact text of one still queued, the queued one shows as dropped until the agent reads it. Then it opens again.
 
 ## Develop
 
@@ -120,6 +133,8 @@ claude plugin test .
 | `hooks/tasks.ts` | The list and the store |
 | `hooks/text.ts` | Reading a message, and every word the mod says |
 | `hooks/draw.tsx`, `hooks/scene.ts` | The pane, the tool rows and the pixel scene |
+| `types/index.d.ts` | What a task holds, and the state the mod keeps |
+| `tests/` | The tests, and `world.ts`, the fake session they run in |
 
 ## Licence
 
